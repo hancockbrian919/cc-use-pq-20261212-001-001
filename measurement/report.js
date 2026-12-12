@@ -73,7 +73,38 @@ export function markdown(report) {
   }
   lines.push('## 体验核对','','签发记录 '+split.outcome.records.length+' 份。',
     '样机领取响应中断后通过原操作号确认。两种构建的采样、领用与对照结果一致。','');
+  if (report.dual) lines.push(...dualSection(report.dual));
   return lines.join('\n');
+}
+
+function dualSection(dual) {
+  const lines = ['## 双人双语字幕','',
+    '同一安静体验位、两台样机、两个语向同时落实后才确认配对。',
+    '先到先领与两人同到两种顺序，整包与拆包得出相同办理结果。','',
+    '| 构建 | 到场顺序 | 候选到确认实传字节 | 候选阶段脚本 | 候选阶段业务数据 | 录制任务 | 共同区间 |',
+    '| --- | --- | ---: | ---: | ---: | --- | --- |'];
+  for (const [variant,name] of [['single','整包'],['split','拆包']]) {
+    for (const [mode,label] of [['first','一人先到'],['together','两人同到']]) {
+      const item = dual[variant][mode];
+      const script = item.chunks.reduce((sum,row)=>sum+row.wire,0);
+      const api = item.budget - script;
+      const record = item.record;
+      lines.push('| '+[name,label,format(item.budget),format(script),format(api),
+        records4(item),record.together.window.from+'–'+record.together.window.through+' 秒'].join(' | ')+' |');
+    }
+  }
+  const sample = dual.split.together;
+  lines.push('', '### 拆包双人候选请求','', '| 阶段 | 请求 | 方法 | 状态 | 传输字节 |',
+    '| --- | --- | --- | ---: | ---: |',
+    ...sample.requests.map(item=>'| '+[item.phase,item.path,item.method,item.status??'中断',
+      format(item.wire)].join(' | ')+' |'),'',
+    '候选与确认阶段只返回样机身份、语向和区间，非候选样机的采样明细不进入响应。',
+    '共同交流片段按双方设备信号逐条合成，只有两人同时在场的那段时间计入签发。','');
+  return lines;
+}
+
+function records4(item) {
+  return item.record.participants.map(person=>person.device+' '+person.direction).join(' + ');
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

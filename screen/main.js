@@ -8,11 +8,13 @@ let active;
 let pending;
 let sending=false;
 
+const roomState={idle:'可办理',held:'体验中',waiting:'等待配对',paired:'双人体验中'};
+
 async function lobby() {
   const rooms=await get('rooms');
   overview.replaceChildren(...rooms.map(row=>box(
     heading(3,row.title),
-    p(row.state==='held'?'体验中':'可办理',{'data-room-state':row.id}),
+    p(roomState[row.state]??'可办理',{'data-room-state':row.id}),
     action(button('打开体验位',()=>open('room',row.id),{'data-open':row.id})),
   )));
 }
@@ -22,7 +24,7 @@ function notice(message,error=false) {
   status.classList.toggle('problem',error);
 }
 
-async function open(view,id) {
+async function open(view,id,data) {
   active?.abort();
   active=new AbortController();
   const {signal}=active;
@@ -32,6 +34,9 @@ async function open(view,id) {
     if(view==='room') {
       const {room}=await import('./room.js');
       if(!signal.aborted) await room(workspace,id,{signal,dispatch,open});
+    } else if(view==='dual') {
+      const {dual}=await import('./dual.js');
+      if(!signal.aborted) await dual(workspace,id,{signal,dispatch,open},data);
     } else if(view==='inventory') {
       const {showUnits}=await import('./unit-index.js');
       if (!signal.aborted) await showUnits(workspace,signal);
@@ -77,7 +82,11 @@ async function settle() {
   notice(response.reused?'已取回原回执。':'办理成功。');
   try {
     await lobby();
-    if(!operation.signal.aborted) await open(response.record?'archive':'room',response.record||operation.room);
+    if(!operation.signal.aborted) {
+      if(response.record) await open('archive',response.record);
+      else if(operation.kind==='pair') await open('dual',operation.room);
+      else await open('room',operation.room);
+    }
   } catch(error) {
     notice('已办理。界面读取失败，请重新打开体验位。',true);
   }

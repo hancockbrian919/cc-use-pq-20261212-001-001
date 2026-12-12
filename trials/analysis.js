@@ -43,6 +43,41 @@ export function observations(scenario,device,window) {
   };
 }
 
+const severity={valid:0,late:1,quality:2,missed:3};
+
+function jointResult(left,right) {
+  return severity[left]>=severity[right]?left:right;
+}
+
+export function jointObservations(scenario,left,right,window) {
+  const leftRows=demoSignals(scenario,left);
+  const rightRows=new Map(demoSignals(scenario,right).map(row=>[row.id,row]));
+  const included=leftRows.filter(row=>row.second>=window.from && row.second<window.through)
+    .map(row=>{
+      const other=rightRows.get(row.id);
+      const leftResult=classify(row,scenario);
+      const rightResult=classify(other,scenario);
+      return {
+        id:row.id,
+        second:row.second,
+        left:leftResult,
+        right:rightResult,
+        result:jointResult(leftResult,rightResult),
+        response:Math.max(row.response,other.response),
+        quality:Math.min(row.quality,other.quality),
+        registered:row.registered && other.registered,
+      };
+    });
+  const outcome=aggregate(included);
+  return {
+    window,
+    included,
+    ...outcome,
+    coverage:quotient(included.length,leftRows.length),
+    sufficient:outcome.considered>=scenario.minSamples && outcome.counts.valid>=Math.ceil(scenario.minSamples/2),
+  };
+}
+
 function evidenceDelta(left,right) {
   const rightSignals=new Map(right.included.map(row=>[row.id,row]));
   return left.included.map(row=>{
@@ -97,4 +132,34 @@ export function bands(scenario, summary) {
     });
   }
   return result;
+}
+
+export function jointFrames(left,right) {
+  const rightById=new Map(right.included.map(row=>[row.id,row]));
+  return left.included.map(row=>{
+    const other=rightById.get(row.id);
+    return {
+      id:row.id,second:row.second,
+      left:{response:row.response,quality:row.quality,result:row.left},
+      right:other?{response:other.response,quality:other.quality,result:other.right}:null,
+    };
+  });
+}
+
+export function pairComparison(left,right) {
+  const compatible=left.scenario===right.scenario &&
+    left.together.window.from===right.together.window.from &&
+    left.together.window.through===right.together.window.through;
+  if (!compatible) return {comparable:false,reason:'两次双人签发采用的任务或共同交流区间不同'};
+  const a=left.together;
+  const b=right.together;
+  return {
+    comparable:true,
+    outcome:outcome(a,b),
+    common:a.included.length,
+    numberOfSharedSuccesses:evidenceDelta(a,b).filter(row=>row.lagDifference!==null).length,
+    rows:evidenceDelta(a,b),
+    rates:{left:a.successRate,right:b.successRate},
+    latency:{left:a.medianLatency,right:b.medianLatency},
+  };
 }

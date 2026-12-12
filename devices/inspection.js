@@ -4,6 +4,9 @@ export function unitOverview(work) {
   const occupied = new Map();
   for (const row of work) {
     if (row.state === 'held') occupied.set(row.device,row.id);
+    if (row.state === 'paired' && row.pair) {
+      for (const person of row.pair.people) occupied.set(person.device,row.pair.host);
+    }
   }
 
   return units.map(unit => {

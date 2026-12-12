@@ -390,3 +390,127 @@ test('revision checks and receipt survive a reopen on the native SQLite database
   assert.equal(last.dispatch('north','sign','persist-sign',{revision:1}).record,'north-2');
   assert.equal(last.records().length,1);
 });
+
+test('dual pairing requires two directions, two units and one quiet host',t=>{
+  const model=fixture(t);
+  operator(model,'north').choose('iris-east');
+  operator(model,'south').choose('sparrow');
+  const view=model.dualCandidates('north','captions');
+  assert.equal(view.plans.length>=1,true);
+  for (const plan of view.plans) {
+    assert.equal(plan.people.length,2);
+    assert.deepEqual(new Set(plan.people.map(row=>row.direction)),new Set(['zh-en','en-zh']));
+    assert.equal(plan.people[0].device===plan.people[1].device,false);
+    assert.equal(JSON.stringify(plan).includes('"included"'),false);
+  }
+  assert.deepEqual(model.dualCandidates('wide','captions').plans,[]);
+  assert.deepEqual(model.dualCandidates('south','gestures').plans,[]);
+  refused('dual',()=>model.dispatch('north','pair','gesture-pair',{revision:model.work('north').revision,
+    scenario:'gestures',people:[{device:'loop',direction:'zh-en'},{device:'sparrow',direction:'en-zh'}]}));
+  refused('direction',()=>model.dispatch('north','pair','wrong-direction',{revision:model.work('north').revision,
+    scenario:'captions',people:[{device:'sparrow',direction:'zh-en'},{device:'iris-east',direction:'en-zh'}]}));
+  refused('desk',()=>model.dualCandidates('absent','captions'));
+});
+
+test('pairing a delayed arrival still keeps the waiting solo trial intact',t=>{
+  const model=fixture(t);
+  const first=operator(model,'north');
+  const second=operator(model,'south');
+  first.choose('iris-east');
+  second.choose('sparrow');
+  second.window(5,24);
+  const planned=model.dualCandidates('north','captions').plans[0];
+  const accepted=model.dispatch('north','pair','pair-delayed-1',{revision:model.work('north').revision,
+    scenario:'captions',people:planned.people.map(row=>({device:row.device,direction:row.direction}))});
+  assert.equal(accepted.state,'paired');
+  assert.equal(model.work('south').state,'waiting');
+  assert.deepEqual(model.work('north').pair.together,{from:5,through:24});
+  // 配对失败时，已领到样机的人仍能继续原单人任务。
+  model.dispatch('north','paircancel','pair-delayed-cancel',{revision:model.work('north').revision});
+  assert.equal(model.work('north').state,'held');
+  assert.equal(model.work('south').state,'held');
+  assert.equal(model.work('south').device,'sparrow');
+  assert.deepEqual(model.work('south').window,{from:5,through:24});
+  assert.equal(model.sample('south',{from:5,through:24}).sufficient,true);
+});
+
+test('a unit returned early before pairing cannot count as shared time',t=>{
+  const model=fixture(t);
+  const first=operator(model,'north');
+  const second=operator(model,'south');
+  first.choose('iris-east');
+  second.choose('sparrow');
+  second.cancel();
+  refused('pair',()=>model.dispatch('north','pair','early-return',{revision:model.work('north').revision,
+    scenario:'captions',people:[{device:'iris-east',direction:'zh-en'},
+      {device:'sparrow',direction:'en-zh'}]}));
+  assert.equal(model.work('north').revision,1);
+  assert.equal(model.records().length,0);
+});
+
+test('dual signing only counts the shared conversation window',t=>{
+  const model=fixture(t);
+  const first=operator(model,'north');
+  const second=operator(model,'south');
+  first.choose('iris-east');
+  second.choose('sparrow');
+  const planned=model.dualCandidates('north','captions').plans[0];
+  model.dispatch('north','pair','pair-window',{revision:model.work('north').revision,
+    scenario:'captions',people:planned.people.map(row=>({device:row.device,direction:row.direction,
+      from:row.device==='sparrow'?5:0,through:24}))});
+  const shared=model.pairSample('north');
+  assert.deepEqual(shared.window,{from:5,through:24});
+  assert.deepEqual(shared.included.map(row=>row.second),[5,8,12,17,21]);
+  assert.equal(shared.included.some(row=>row.device),false);
+  const signed=model.dispatch('north','signpair','pair-sign',{revision:model.work('north').revision});
+  const record=model.signed(signed.record);
+  assert.equal(record.kind,'dual');
+  assert.deepEqual(record.together.window,{from:5,through:24});
+  assert.equal(record.together.included.length,5);
+  assert.equal(record.participants.length,2);
+  assert.equal(record.participants.find(row=>row.device==='sparrow').from,5);
+  assert.equal(model.work('north').state,'idle');
+  assert.equal(model.work('south').state,'idle');
+  assert.equal(model.inspect('iris-east').holder,null);
+  assert.equal(model.inspect('sparrow').holder,null);
+  const printed=model.printable(record.code);
+  assert.ok(printed.includes('同时交流 5 至 24 秒'));
+  assert.ok(printed.includes('序列号 I-201'));
+  assert.ok(printed.includes('序列号 S-102'));
+});
+
+test('dual pairing never exposes non-candidate sample detail',t=>{
+  const model=fixture(t);
+  operator(model,'north').choose('iris-east');
+  operator(model,'south').choose('sparrow');
+  const before=model.dualCandidates('north','captions');
+  assert.equal(JSON.stringify(before).includes('"response"'),false);
+  assert.equal(JSON.stringify(before).includes('"quality"'),false);
+  assert.equal(JSON.stringify(before).includes('cobble'),false);
+  assert.equal(JSON.stringify(before).includes('loop'),false);
+  const signed=model.dispatch('north','pair','pair-budget',{revision:model.work('north').revision,
+    scenario:'captions',people:before.plans[0].people.map(row=>({device:row.device,direction:row.direction}))});
+  assert.equal(Object.hasOwn(signed,'pair'),false);
+  assert.equal(model.work('north').state,'paired');
+});
+
+test('the other consultant can still claim an unoccupied unit during a pair',t=>{
+  const model=fixture(t);
+  const first=operator(model,'north');
+  const second=operator(model,'south');
+  first.choose('iris-east');
+  second.choose('sparrow');
+  const planned=model.dualCandidates('north','captions').plans[0];
+  model.dispatch('north','pair','pair-busy',{revision:model.work('north').revision,
+    scenario:'captions',people:planned.people.map(row=>({device:row.device,direction:row.direction}))});
+  assert.equal(model.inspect('iris-east').holder.id,'north');
+  assert.equal(model.inspect('iris-west').holder,null);
+  assert.equal(model.inspect('cobble').holder,null);
+  const spare=model.devices('wide','navigation').find(row=>row.id==='iris-west');
+  assert.equal(spare.ready,true);
+  assert.equal(model.devices('wide','navigation').find(row=>row.id==='cobble').ready,true);
+  const other=operator(model,'wide');
+  other.choose('iris-west','navigation');
+  assert.equal(model.inspect('iris-west').holder.id,'wide');
+  other.cancel();
+});

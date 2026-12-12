@@ -1,5 +1,5 @@
 import {scenarioBy,deviceBy,deskBy,compatibility} from '../devices/catalog.js';
-import {observations} from './analysis.js';
+import {jointObservations,observations} from './analysis.js';
 
 export class Problem extends Error {
   constructor(status, code, message, details={}) {
@@ -42,6 +42,11 @@ export function requireHeld(trial) {
   return trial;
 }
 
+export function requirePaired(trial) {
+  ensure(trial.state==='paired',409,'idle','先确认双人配对');
+  return trial;
+}
+
 function position(raw,limit) {
   return Number.isInteger(raw)&&raw>=0&&raw<=limit;
 }
@@ -67,6 +72,13 @@ export function attempt(trial,window) {
   requireHeld(trial);
   const scenario=requireScenario(trial.scenario);
   return observations(scenario,requireUnit(trial.device),windowFor(scenario,window));
+}
+
+export function jointAttempt(pair,window) {
+  const scenario=requireScenario(pair.scenario);
+  const [left,right]=pair.people;
+  return jointObservations(scenario,requireUnit(left.device),requireUnit(right.device),
+    windowFor(scenario,window));
 }
 
 export function adjust(trial,input) {

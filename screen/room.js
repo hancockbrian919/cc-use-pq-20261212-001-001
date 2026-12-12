@@ -8,13 +8,20 @@ function deviceLabel(device) {
 export async function room(host,id,events) {
   const work=await get('room/'+id,{signal:events.signal});
   if(events.signal.aborted) return;
+  if(work.state==='paired'||work.state==='waiting') {
+    const {dual}=await import('./dual.js');
+    if(!events.signal.aborted) await dual(host,id,events,work);
+    return;
+  }
   const detail=box();
   const history=button('办理流水',()=>events.open('timeline',id),{class:'secondary'});
+  const pair=button('双人试用',()=>events.open('dual',id),{class:'secondary','data-dual':id});
   const label=heading(2,work.desk,{'data-room':id,'data-revision':work.revision});
   if(work.state==='held') {
     const {trial}=await import('./trial.js');
     if(events.signal.aborted) return;
-    host.replaceChildren(label,action(history),detail);
+    host.replaceChildren(label,action(pair,history),detail);
+    pair.addEventListener('click',()=>events.open('dual',id,work),{once:true});
     await trial(detail,work,events);
     return;
   }
@@ -41,6 +48,7 @@ export async function room(host,id,events) {
       if(!signal.aborted) detail.textContent=error.message;
     }
   }
-  host.replaceChildren(label,box(heading(3,'体验任务'),field),action(history),detail);
+  pair.addEventListener('click',()=>events.open('dual',id,work),{once:true});
+  host.replaceChildren(label,box(heading(3,'体验任务'),field),action(pair,history),detail);
   await refresh();
 }
